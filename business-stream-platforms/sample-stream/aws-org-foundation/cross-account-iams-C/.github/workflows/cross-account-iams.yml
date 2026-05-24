@@ -1,0 +1,141 @@
+name: "Option C: Composite Action — Cross-Account IAMs"
+
+# ─────────────────────────────────────────────────────────────
+# APPROACH: Matrix for parallelism + composite action for
+#           the terraform init/plan/apply logic.
+#
+# IMPROVEMENTS:
+#   1. Matrix defined ONCE in setup job, shared by plan + apply
+#   2. Account data loaded from accounts.yml (supports 20+ fields)
+#   3. fail-fast togglable: continue-all vs stop-on-first-failure
+# ─────────────────────────────────────────────────────────────
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "business-stream-platforms/sample-stream/aws-org-foundation/cross-account-iams-C/**"
+  pull_request:
+    paths:
+      - "business-stream-platforms/sample-stream/aws-org-foundation/cross-account-iams-C/**"
+  workflow_dispatch:
+    inputs:
+      stop_on_failure:
+        description: "Stop all jobs if any account fails?"
+        type: boolean
+        default: false
+      refresh_mode:
+        description: "Terraform refresh behaviour"
+        type: choice
+        options:
+          - normal
+          - skip
+          - refresh-only
+        default: "normal"
+
+env:
+  STATE_BUCKET: "all-states-bucket"
+  STATE_REGION: "eu-west-1"
+  TF_DIR: "business-stream-platforms/sample-stream/aws-org-foundation/cross-account-iams-C/terraform"
+  ACCOUNTS_FILE: "business-stream-platforms/sample-stream/aws-org-foundation/cross-account-iams-C/accounts.yml"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # ─────────────────────────────────────────────────────────
+  # SETUP: Read accounts.yml once, output matrix for all jobs
+  # ─────────────────────────────────────────────────────────
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load accounts from YAML
+        id: load
+        run: |
+          # Convert YAML accounts array to JSON array (all fields preserved)
+          MATRIX=$(yq -o=json '.accounts' "${{ env.ACCOUNTS_FILE }}")
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+    outputs:
+      matrix: ${{ steps.load.outputs.matrix }}
+
+  # ─────────────────────────────────────────────────────────
+  # PLAN: Parallel terraform plan per account
+  # ─────────────────────────────────────────────────────────
+  plan:
+    needs: setup
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJson(needs.setup.outputs.matrix) }}
+      fail-fast: ${{ inputs.stop_on_failure || false }}
+      max-parallel: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.6.0"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PIPELINE_ROLE_ARN }}
+          aws-region: ${{ env.STATE_REGION }}
+
+      - name: Run Terraform Factory
+        uses: ./.github/actions/terraform-factory
+        with:
+          account_id: ${{ matrix.target.account_id }}
+          account_name: ${{ matrix.target.name }}
+          state_bucket: ${{ env.STATE_BUCKET }}
+          state_key: "${{ matrix.target.account_id }}-global-us-east-1/workspace/org-foundation/cross-account-iams/terraform.tfstate"
+          state_region: ${{ env.STATE_REGION }}
+          working_dir: ${{ env.TF_DIR }}
+          tf_vars: "-var=org_account_id=${{ vars.ORG_ACCOUNT_ID }}"
+          refresh_mode: ${{ inputs.refresh_mode || 'normal' }}
+          apply: "false"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-${{ matrix.target.name }}
+          path: ${{ env.TF_DIR }}/tfplan
+
+  # ─────────────────────────────────────────────────────────
+  # APPLY: Main branch only, requires environment approval
+  # ─────────────────────────────────────────────────────────
+  apply:
+    needs: [setup, plan]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    strategy:
+      matrix:
+        target: ${{ fromJson(needs.setup.outputs.matrix) }}
+      fail-fast: ${{ inputs.stop_on_failure || false }}
+      max-parallel: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.6.0"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PIPELINE_ROLE_ARN }}
+          aws-region: ${{ env.STATE_REGION }}
+
+      - name: Run Terraform Factory (apply)
+        uses: ./.github/actions/terraform-factory
+        with:
+          account_id: ${{ matrix.target.account_id }}
+          account_name: ${{ matrix.target.name }}
+          state_bucket: ${{ env.STATE_BUCKET }}
+          state_key: "${{ matrix.target.account_id }}-global-us-east-1/workspace/org-foundation/cross-account-iams/terraform.tfstate"
+          state_region: ${{ env.STATE_REGION }}
+          working_dir: ${{ env.TF_DIR }}
+          tf_vars: "-var=org_account_id=${{ vars.ORG_ACCOUNT_ID }}"
+          refresh_mode: ${{ inputs.refresh_mode || 'normal' }}
+          apply: "true"

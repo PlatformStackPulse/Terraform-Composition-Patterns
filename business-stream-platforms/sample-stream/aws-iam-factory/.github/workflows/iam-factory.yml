@@ -1,0 +1,28 @@
+# IAM Factory Pipeline
+# Calls the reusable factory-fan-out workflow template
+# to deploy IAM roles across all target accounts in parallel.
+
+name: IAM Factory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "business-stream-platforms/sample-stream/aws-iam-factory/**"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Apply changes (true/false)"
+        type: boolean
+        default: false
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/factory-fan-out.yml
+    with:
+      accounts_file: business-stream-platforms/sample-stream/aws-iam-factory/accounts.yml
+      terraform_dir: business-stream-platforms/sample-stream/aws-iam-factory/terraform
+      factory_name: iam-factory
+      scope_filter: global
+      apply: ${{ inputs.apply || false }}
+    secrets: inherit

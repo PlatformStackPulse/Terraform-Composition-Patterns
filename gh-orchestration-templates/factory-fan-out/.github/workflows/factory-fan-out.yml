@@ -1,0 +1,192 @@
+# Reusable Workflow: Factory Fan-Out (Option-C Pattern)
+# ---
+# Reads accounts.yml, filters targets by input criteria,
+# fans out terraform plan/apply in parallel across accounts.
+#
+# Usage from a calling workflow:
+#   jobs:
+#     deploy:
+#       uses: <org>/<repo>/.github/workflows/factory-fan-out.yml@main
+#       with:
+#         accounts_file: accounts.yml
+#         terraform_dir: terraform/
+#         scope_filter: global
+#         environment_filter: ""          # empty = all environments
+#         factory_name: iam-factory
+#       secrets: inherit
+
+name: Factory Fan-Out
+
+on:
+  workflow_call:
+    inputs:
+      accounts_file:
+        description: "Path to the accounts.yml metadata registry"
+        required: true
+        type: string
+      terraform_dir:
+        description: "Path to the Terraform module directory"
+        required: true
+        type: string
+      scope_filter:
+        description: "Scope filter: 'global' or 'regional' (empty = all)"
+        required: false
+        type: string
+        default: ""
+      environment_filter:
+        description: "Environment filter: 'dev', 'uat', 'prod' (empty = all)"
+        required: false
+        type: string
+        default: ""
+      factory_name:
+        description: "Factory name used for state key namespacing"
+        required: true
+        type: string
+      apply:
+        description: "Set to 'true' to run terraform apply after plan"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # --------------------------------------------------
+  # Step 1: Discover targets from accounts.yml
+  # --------------------------------------------------
+  discover:
+    name: Discover Targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.build-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build target matrix from accounts.yml
+        id: build-matrix
+        run: |
+          pip install pyyaml --quiet
+
+          python3 <<'EOF'
+          import yaml, json, os
+
+          accounts_file = "${{ inputs.accounts_file }}"
+          scope_filter = "${{ inputs.scope_filter }}"
+          environment_filter = "${{ inputs.environment_filter }}"
+
+          with open(accounts_file, 'r') as f:
+              data = yaml.safe_load(f)
+
+          targets = []
+          for account in data['accounts']:
+              # Apply environment filter
+              if environment_filter and account['environment'] != environment_filter:
+                  continue
+
+              targets.append({
+                  "account_id": account['account_id'],
+                  "name": account['name'],
+                  "environment": account['environment'],
+                  "region": account.get('region', 'eu-west-1'),
+              })
+
+          matrix = {"include": targets}
+          print(f"Discovered {len(targets)} targets")
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f"matrix={json.dumps(matrix)}\n")
+          EOF
+
+  # --------------------------------------------------
+  # Step 2: Fan-out plan across all targets in parallel
+  # --------------------------------------------------
+  plan:
+    name: "Plan — ${{ matrix.name }}"
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+      fail-fast: false
+      max-parallel: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PIPELINE_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+
+      - name: Terraform Init
+        working-directory: ${{ inputs.terraform_dir }}
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ vars.STATE_BUCKET }}" \
+            -backend-config="key=${{ matrix.account_id }}-global-us-east-1/workspace/${{ inputs.factory_name }}/terraform.tfstate" \
+            -backend-config="region=${{ vars.STATE_REGION }}" \
+            -backend-config="use_lockfile=true"
+
+      - name: Terraform Plan
+        working-directory: ${{ inputs.terraform_dir }}
+        run: |
+          terraform plan \
+            -var="target_account_id=${{ matrix.account_id }}" \
+            -out=tfplan-${{ matrix.name }}
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ matrix.name }}
+          path: ${{ inputs.terraform_dir }}/tfplan-${{ matrix.name }}
+
+  # --------------------------------------------------
+  # Step 3: Fan-out apply (only if inputs.apply == true)
+  # --------------------------------------------------
+  apply:
+    name: "Apply — ${{ matrix.name }}"
+    if: ${{ inputs.apply == true }}
+    needs: [discover, plan]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+      fail-fast: false
+      max-parallel: 5
+    environment: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PIPELINE_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ matrix.name }}
+          path: ${{ inputs.terraform_dir }}
+
+      - name: Terraform Init
+        working-directory: ${{ inputs.terraform_dir }}
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ vars.STATE_BUCKET }}" \
+            -backend-config="key=${{ matrix.account_id }}-global-us-east-1/workspace/${{ inputs.factory_name }}/terraform.tfstate" \
+            -backend-config="region=${{ vars.STATE_REGION }}" \
+            -backend-config="use_lockfile=true"
+
+      - name: Terraform Apply
+        working-directory: ${{ inputs.terraform_dir }}
+        run: |
+          terraform apply tfplan-${{ matrix.name }}
