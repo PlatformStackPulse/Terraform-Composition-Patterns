@@ -1,6 +1,11 @@
 # PlatformStackPulse — Architecture
 
+## Composable Terraform Architecture
+
 A multi-account AWS infrastructure platform built on Terraform, following composition patterns (atoms → molecules → cells → factories → layers) with GitHub Actions orchestration and YAML-driven deployment targeting.
+
+## Terraform Platform Architecture  
+Modern Terraform platform architecture for multi-account AWS built on composable patterns: Atoms → Molecules → Cells → Factories → Layers. Enables scalable YAML-driven deployments, reusable Terraform modules, GitHub Actions orchestration, deterministic state management, parallel provisioning, and enterprise-ready infrastructure governance.  
 
 ---
 
@@ -9,7 +14,6 @@ A multi-account AWS infrastructure platform built on Terraform, following compos
 - [Section A: Terraform Conventions](#section-a-terraform-conventions)
 - [Section B: GitHub Orchestration & Execution Strategies](#section-b-github-orchestration--execution-strategies)
 - [Section C: Business Stream Platforms](#section-c-business-stream-platforms)
-- [Section D: .skills](#section-d-skills)
 
 ---
 
@@ -49,35 +53,35 @@ Infrastructure is decomposed into layers of increasing complexity. Each layer ha
 
 NETWORK FACTORY LAYER (shared low-level networking)
 ┌─────────────────────────────────────────────────────────────┐
-│  vpc-factory         │ provisions VPC + subnets per account  │
-│  tgw-factory         │ transit gateway attachments           │
-│  dns-factory         │ Route53 zones + records               │
+│  vpc-factory         │ provisions VPC + subnets per account │
+│  tgw-factory         │ transit gateway attachments          │
+│  dns-factory         │ Route53 zones + records              │
 └─────────────────────────────────────────────────────────────┘
 
 INFRASTRUCTURE FACTORY LAYER (cross-cutting org-wide services)
 ┌─────────────────────────────────────────────────────────────┐
-│  iam-factory         │ IAM roles across all accounts         │
-│  acm-factory         │ certificates in us-east-1             │
-│  fms-factory         │ WAF / Firewall Manager policies       │
-│  guardduty-factory   │ threat detection org-wide             │
-│  security-log-factory│ redirect logs to security account     │
-│  backup-factory      │ cross-account backup vault copies     │
-│  scp-factory         │ service control policies              │
+│  iam-factory         │ IAM roles across all accounts        │
+│  acm-factory         │ certificates in us-east-1            │
+│  fms-factory         │ WAF / Firewall Manager policies      │
+│  guardduty-factory   │ threat detection org-wide            │
+│  security-log-factory│ redirect logs to security account    │
+│  backup-factory      │ cross-account backup vault copies    │
+│  scp-factory         │ service control policies             │
 └─────────────────────────────────────────────────────────────┘
 
 PLATFORM FACTORY LAYER (platform-specific shared infra)
 ┌─────────────────────────────────────────────────────────────┐
-│  eks-factory         │ EKS clusters per platform account     │
-│  rds-factory         │ shared Aurora clusters                │
-│  ecs-factory         │ ECS clusters + ALBs                   │
-│  elasticache-factory │ Redis/Memcached clusters              │
+│  eks-factory         │ EKS clusters per platform account    │
+│  rds-factory         │ shared Aurora clusters               │
+│  ecs-factory         │ ECS clusters + ALBs                  │
+│  elasticache-factory │ Redis/Memcached clusters             │
 └─────────────────────────────────────────────────────────────┘
 
 APPLICATION FACTORY LAYER (service-specific deployments)
 ┌─────────────────────────────────────────────────────────────┐
-│  api-service-factory │ Lambda + API Gateway per service      │
-│  frontend-factory    │ CloudFront + S3 static sites          │
-│  worker-factory      │ ECS tasks / batch jobs                │
+│  api-service-factory │ Lambda + API Gateway per service     │
+│  frontend-factory    │ CloudFront + S3 static sites         │
+│  worker-factory      │ ECS tasks / batch jobs               │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -613,7 +617,7 @@ all-states-bucket/
 
 ### Overview
 
-Orchestration is handled by reusable GitHub Actions workflows in `gh-orchestration-templates/`. Business stream platforms reference these templates via `workflow_call` — they never contain orchestration logic themselves.
+Orchestration is handled by reusable GitHub Actions workflows. Business stream platforms reference these templates via `workflow_call` — they never contain orchestration logic themselves.
 
 ### Available Templates
 
@@ -627,7 +631,7 @@ Orchestration is handled by reusable GitHub Actions workflows in `gh-orchestrati
 
 ---
 
-### Factory Fan-Out (Option-C — Chosen Pattern)
+### Factory Fan-Out Pattern
 
 This is the primary execution strategy. A metadata registry (`accounts.yml`) is the single source of truth for all targeting decisions.
 
@@ -656,17 +660,6 @@ jobs:
 - Fan-out Apply: max 5 parallel jobs, gated by GitHub environment protection rules
 - Filtering by scope (global vs regional) and environment (dev/uat/prod)
 - State key derived deterministically: `<account_id>-global-us-east-1/workspace/<factory>/terraform.tfstate`
-
----
-
-### Approaches Evaluated & Rejected
-
-| Approach | Verdict | Reason |
-|----------|---------|--------|
-| Bash/yq/jq matrix generation | Rejected | Fragile, hard to test locally, scales poorly |
-| JSON matrix file (committed) | Viable for <10 targets | Fails at dynamic filtering |
-| Terragrunt `run-all` | Rejected | Good parallelism but adds tool dependency; team chose YAML+GHA for consistency |
-| **YAML + GitHub Actions matrix (Option-C)** | **Chosen** | Clean separation, testable, scales to 100+ targets |
 
 ---
 
@@ -805,78 +798,12 @@ Each AWS account = one environment. The deployment matrix is:
 ┌───────────────────────────────┬──────────┬──────────┬──────────┐
 │ Target                        │ Dev      │ UAT      │ Prod     │
 ├───────────────────────────────┼──────────┼──────────┼──────────┤
-│ AI (Account A) eu-west-1     │ A-eu-dev │ A-eu-uat │ A-eu-prod│
-│ AI (Account A) us-east-1     │ A-us-dev │ A-us-uat │ A-us-prod│
-│ Accounting (B) eu-west-1     │ B-eu-dev │ B-eu-uat │ B-eu-prod│
+│ AI (Account A) eu-west-1      │ A-eu-dev │ A-eu-uat │ A-eu-prod│
+│ AI (Account A) us-east-1      │ A-us-dev │ A-us-uat │ A-us-prod│
+│ Accounting (B) eu-west-1      │ B-eu-dev │ B-eu-uat │ B-eu-prod│
 ├───────────────────────────────┼──────────┼──────────┼──────────┤
-│ Org Account (global)         │ ORG-prod (IAM, SCP, Logging)   │
+│ Org Account (global)          │ ORG-prod (IAM, SCP, Logging)   │
 └───────────────────────────────┴──────────┴──────────┴──────────┘
 ```
 
 ---
-
-## Section D: .skills
-
-### Purpose
-
-The `.skills/` directory stores two types of content:
-
-1. **AI agent skill files** — structured documents that teach AI coding assistants (Copilot, Claude) the conventions, patterns, and decisions specific to this architecture. When an agent encounters a relevant task, it reads the skill file for domain-specific guidance.
-
-2. **Conversation logs** — archived sessions that capture architectural decisions, trade-off analysis, and the reasoning behind the chosen patterns. These serve as decision records.
-
-### Current Files
-
-| File | Purpose |
-|------|---------|
-
-| `conversations.md` | Step-by-step session log capturing the architecture evolution |
-
-### How Skills Are Used
-
-When you ask an AI agent to work within this architecture (e.g. "create a new factory" or "add an atom module"), the agent reads the relevant skill file to understand:
-- Naming conventions
-- File structure expectations
-- Which patterns were chosen vs rejected
-- How components relate to each other
-
-### Adding New Skills
-
-Place new `.md` files in `.skills/` when:
-- A significant architectural decision is made (document the alternatives and reasoning)
-- A new pattern is introduced that the AI agent should follow
-- A common mistake or gotcha is discovered that should be remembered
-
----
-
-## Folder Structure Summary
-
-```
-architecture/
-├── README.md                          ← This file
-├── .skills/                           ← AI agent skills + conversation logs
-│   └── conversations.md
-├── gh-orchestration-templates/        ← Reusable GitHub Actions workflows
-│   ├── factory-fan-out/               ← Primary: parallel plan/apply across accounts
-│   ├── drift-detection/               ← Scheduled drift detection
-│   ├── state-refresh/                 ← State sync without changes
-│   ├── scheduled-tasks/               ← Cron-based maintenance
-│   └── platform-bot/                  ← ChatOps slash commands
-├── iac-terraforms/                    ← Module library (atoms → molecules → cells)
-│   ├── atoms/                         ← Single resources
-│   │   ├── aws-iam-role/
-│   │   ├── aws-s3-bucket/
-│   │   └── aws-security-group/
-│   ├── molecules/                     ← Opinionated patterns (composed of atoms)
-│   │   ├── rds-standard/
-│   │   ├── ecs-service-standard/
-│   │   └── secure-s3/
-│   └── cells/                         ← Deployable stacks (composed of molecules)
-│       ├── network-foundation/
-│       ├── cross-account-iam-roles/
-│       └── backend-api-stack/
-└── business-stream-platforms/          ← Business streams (each stream owns its factories)
-    └── sample-stream/
-        ├── aws-iam-factory/           ← Factory: references cells/cross-account-iam-roles
-        └── aws-org-foundation/
-```
