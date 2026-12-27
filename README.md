@@ -2,6 +2,14 @@
 
 December 2026 · Harry Sarshogh
 
+**In short**
+
+- **Three kinds of module.** An atom is one AWS resource. A molecule joins atoms for one purpose. A cell joins molecules into one unit that Terraform can deploy.
+- **One factory runs the cell.** A team writes a few lines of YAML. The pipeline plans every account in parallel, and applies only the plan that a person approved.
+- **One state for each deployment.** Platform state lives in one bucket in a dedicated security account.
+- **Every module is pinned to a release tag**, so a run never picks up new code by surprise.
+- **The rules are short.** My test for each one: can a new engineer understand it in 10 minutes? An AI agent can follow the same rules, with the four skill files at the end.
+
 The first AWS account is not the real test of a Terraform architecture. The tenth account is.
 
 The second test comes when another team has to use your code, and you are not there to explain every variable, every dependency and every deployment step.
@@ -109,7 +117,7 @@ A composition that stands on these pillars should meet three goals. I check ever
 Three building blocks are Terraform code: the atom, the molecule and the cell. The fourth, the factory, runs that code.
 
 | Word | What it is | Naming |
-| --- | --- | --- |
+|---|---|---|
 | Atom | A module with one AWS resource and strong input validation. It has no opinion about what the resource is for. | `tf-atom-<resource>-aws` |
 | Molecule | A module that wires atoms together for one purpose, with company standards built in. | `tf-molecule-<purpose>-aws` |
 | Cell | Molecules composed for one need. It is the root that Terraform runs, and one deployable unit. | The `terraform/` folder of its factory |
@@ -159,7 +167,7 @@ context = {
 
 From there, the wiring is the same everywhere:
 
-- Every module has the same `context.tf`, copied from tf-label. Across the 172 atoms and molecules in my organisation, this file is identical.
+- Every module has the same `context.tf`, copied from tf-label. This file is identical in every atom and molecule used in this article.
 - A parent passes its context to each child, and can change one part for one child.
 - Inside a module, the name is `module.this.id` and the tags are `module.this.tags`.
 - The context carries an `enabled` flag. Set it to `false`, and the module creates nothing.
@@ -362,15 +370,15 @@ Every module source in this article has the same shape:
 source = "git::https://github.com/PlatformStackPulse/<repository>.git?ref=<release tag>"
 ```
 
-The version is the `ref` at the end. Terraform also has a `version` argument, but it works only for modules from a Terraform registry. With a Git source, `terraform init` stops with an error if you add it.
+The `ref` at the end is the version. Terraform also has a `version` argument, but it works only for modules from a Terraform registry. With a Git source, `terraform init` stops with an error if you add it.
 
-A release tag is easy to read, and a reviewer can see at once that a module moves from `v1.1.0` to `v1.2.0`. A tag has one weakness: a person with write access can move it. Protect the release tags with a GitHub ruleset, so nobody can change or delete one.
+With a release tag, a reviewer sees at once that a module moves from `v1.1.0` to `v1.2.0`. A tag has one weakness: a person with write access can move it. Protect the tags with a GitHub ruleset, so nobody can change or delete one.
 
 ### The rules of a molecule
 
-1. **It calls atoms only.** This is the target, and some of my older molecules still contain raw resources. Record each exception, so the rule stays honest.
+1. **It calls atoms only.** If you must make an exception, write down the reason.
 2. **It passes the context to every atom.**
-3. **It pins every atom to a release tag**, such as `v1.1.0`. If a module has no release yet, it uses the full commit SHA. It never points to a branch.
+3. **It pins every atom to a release tag**, such as `v1.1.0`. It never points to a branch.
 4. **It validates its own inputs**, on top of what the atoms check.
 5. **It is secure by default.** My static-site molecule always blocks public access to the bucket. My CloudFront molecule always redirects to HTTPS.
 6. **It stays safe when disabled.** A disabled atom returns `null`, so the molecule must not build strings from those outputs without a guard.
@@ -414,7 +422,7 @@ module "service_linked" {
 The cell reads the YAML file and sorts its entries. It supports four kinds of role, and groups:
 
 | YAML section | Who assumes the role | Molecule |
-| --- | --- | --- |
+|---|---|---|
 | `service_roles` | Lambda, EC2 or ECS tasks | Service role |
 | `federated_roles` | A workload with an OIDC token, or a user with a SAML assertion | Service role |
 | `cross_account_roles` | Named AWS accounts, roles or users | Service role |
@@ -543,7 +551,7 @@ plan:
 
 The apply step is short. The checksum line is the important one.
 
-```bash
+```sh
 # factory-iam-aws/.github/workflows/factory-iam-aws.yml (apply step)
 plan="$RUNNER_TEMP/iam.tfplan"
 aws s3 cp "$PREFIX/iam.tfplan" "$plan" --region "$STATE_REGION" --only-show-errors
@@ -567,10 +575,10 @@ The reviewer approved one exact file, and the checksum proves that the same file
 One pipeline shape cannot serve every case. I use four patterns.
 
 | Pattern | Cells | Targets | Use it when |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | 1. Standalone | One | One per run | One team owns the result, and nothing depends on its outputs. |
 | 2. Parallel fan-out | One | Many, at the same time | You want to see one change across many targets quickly. |
-| 3. Sequential fan-out | One | Many, one after another | You roll a change out step by step: dev, UAT, prod. |
+| 3. Sequential fan-out | One | Many, one after another | You roll a change out step by step: dev, staging, prod. |
 | 4. Workflow | Many | One or many | Cells depend on each other: network first, then cluster, then load balancers. |
 
 Three questions give the answer.
@@ -595,7 +603,7 @@ This is where speed comes from. You change one molecule version in the cell, sta
 
 There are two ways to build it, and I have used both. The first is **in the CI tool**, as in the matrix above. Every job has its own runner, its own sign-in and its own log. The second is **inside one job**: a script runs the plans in parallel on one runner. This works in any CI tool, and `terraform init` runs only once.
 
-```bash
+```sh
 # The second way, as a sketch. targets.txt holds one target per line.
 mkdir -p plans
 
@@ -621,17 +629,19 @@ Be careful with the second way. Separate state files do not make a shared workin
 
 Both ways depend on the same details. Each deployment has its own state, so parallel runs do not block each other. The exit code of `terraform plan` separates changed, unchanged and failed. And the number of parallel runs has a limit: four to ten is a good start, because more can hit AWS API rate limits.
 
-Drift detection is the same pattern on a schedule. A refresh-only plan runs on every target, and the owning team receives the plans that show drift.
+Drift detection is the same pattern on a schedule. A refresh-only plan runs on every target, and the owning team receives the plans that show drift. The public sample does not include this job yet.
 
 ### Pattern 3: sequential fan-out
 
 The same cell runs against the targets one after another, in an order you choose.
 
-![Sequential fan-out: dev, then UAT, then prod, and a failed step stops the run](images/pattern-3-sequential-fan-out.png)
+![Sequential fan-out: dev, then staging, then prod, and a failed step stops the run](images/pattern-3-sequential-fan-out.png)
 
-By default, a failed step stops the run, which protects prod when UAT fails. For independent targets, such as 10 dev accounts, the run can continue.
+By default, a failed step stops the run, which protects prod when staging fails. For independent targets, such as 10 dev accounts, the run can continue.
 
-`factory-iam-aws` has no fixed order inside one run. For an ordered rollout, I start one run per environment: `dev`, then `staging`, then `prod`.
+`factory-iam-aws` has no fixed order inside one run. For an ordered rollout, I start one run per environment: `dev`, then `staging`, then `prod`. The sample `accounts.yml` has only `dev` and `staging`.
+
+The cell has one pin for each molecule, and all accounts share it. So a new version is one change in the code, and the order of the runs decides which account gets it first. Finish the rollout before you merge the next change, because the next run in `prod` uses everything that is already merged.
 
 The two fan-out patterns combine well. For independent targets, a simple rule covers most cases: **plan in parallel, apply in order.**
 
@@ -670,14 +680,16 @@ The rule is **one state per deployment, in a place the pipeline can always find*
 ![Platform state lives in a central bucket, and microservice state lives in the member account](images/state-location.png)
 
 | State of | Lives in | Why |
-| --- | --- | --- |
+|---|---|---|
 | The organisation: policies, organisation-wide security | Central bucket, `organization` group | Very few people may change it. |
 | The platform in member accounts: network, IAM, clusters | Central bucket, `member-accounts` group | One pipeline deploys to many accounts and needs one place to look. |
 | Microservices: ECS services, Lambda functions, API routes | A protected bucket in the member account | The service team owns it, and it can move with the service. |
 
 ### One central bucket
 
-When one pipeline deploys to many accounts, I keep the state in one S3 bucket, in one central account with a tight security scope. Central does not have to mean the AWS Organizations management account. For a new setup, consider a dedicated tooling account. AWS [recommends](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html) keeping resources out of the management account, and one reason is that service control policies do not restrict it.
+Take an AWS organisation with several member accounts. Keep the platform’s Terraform state in one S3 bucket, in a dedicated security account with very few users. This article calls it the central account. Turn on versioning, and replicate the bucket to a second one as a backup.
+
+Many teams use the organisation (management) account for this. It works, but it is the weaker choice. AWS [recommends](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html) keeping resources out of the management account, and one reason is that service control policies do not restrict it.
 
 ```text
 example-platformstack-iam-state/           # one bucket, in the central account
@@ -701,7 +713,7 @@ example-platformstack-iam-state/           # one bucket, in the central account
 Read any path, and you know the account, the region, the factory and the request. Each level maps to a setting of Terraform’s S3 backend:
 
 | Level | Question it answers | Backend setting | Example |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | Group | The organisation itself, or its member accounts? | `workspace_key_prefix` | `member-accounts` |
 | Target | Which account and region? | The workspace name | `111111111111-global` |
 | Factory and input | Which factory, and which request? | `key` | `factory-iam-aws/federated-github/terraform.tfstate` |
@@ -710,7 +722,7 @@ Read any path, and you know the account, the region, the factory and the request
 
 The pipeline reads these values from `accounts.yml` and runs three commands.
 
-```bash
+```sh
 # factory-iam-aws/.github/actions/prepare/action.yml (part)
 
 # 1. Connect to the bucket, the group and the key
@@ -751,6 +763,31 @@ Retiring an input also has an order:
 
 If you delete the file first, no deployment points at the state any more, and the roles stay in AWS with no owner.
 
+### Bringing existing roles into the factory
+
+Most teams already have IAM roles before they have a factory. You do not have to delete and recreate them. Move them one at a time, and send each step through the normal pipeline:
+
+1. **Describe the role in YAML**, as it is today, and run a plan. The plan shows a new role, because the state does not know the old one yet.
+2. **Compare the names.** The factory builds the role name from the label. AWS cannot rename a role, so if the names differ, do not import it. Create the new role next to the old one, move its users, and then retire the old one.
+3. **Release the role from its old state**, if another Terraform state still manages it. A `removed` block with `destroy = false` does this and leaves the role in AWS. Two states must never manage the same role.
+4. **Add an import block to the cell**, for one deployment only.
+5. **Read the new plan.** It must show one import and nothing to destroy. Apply it, and then remove the import block.
+6. **Clean up the old policies.** The import covers only the role. The factory adds its own policy, but the old ones stay attached, and Terraform does not show them. Detach them when the new policy works.
+
+A service-linked role is a good first case. AWS chooses its name, and it often exists already because a service created it:
+
+```hcl
+# factory-iam-aws/terraform/import.tf (temporary)
+import {
+  for_each = var.account_id == "111111111111" && var.instance == "linked-ecs" ? toset(["ecs"]) : toset([])
+
+  to = module.service_linked[0].module.roles[each.key].aws_iam_service_linked_role.this[0]
+  id = "arn:aws:iam::111111111111:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+}
+```
+
+The condition matters. All deployments share one cell, so without it every other deployment would try to import the same role.
+
 ### When the state belongs in the member account
 
 For microservices, I keep the state in a protected bucket inside the member account. This covers small pieces such as an ECS service, a Lambda function or the routes of an API. There are three reasons:
@@ -770,7 +807,7 @@ state:
 
 ### Protecting the state
 
-- **Encrypt and version the bucket.** Versioning is the way back after a bad write.
+- **Encrypt and version the bucket.** Versioning is the way back after a bad write. Replication to a second bucket covers the loss of the first one. It can copy a bad write too, so use both.
 - **Use S3 native locking** with `use_lockfile`. No DynamoDB table is needed.
 - **Give access to pipeline roles only**, and scope each role to its own paths. The plan role reads state and writes plans. The apply role writes state.
 - **Delete saved plans after a few days.** A plan file can hold sensitive values. Put a short lifecycle rule on `factory-plans/`, and keep the state itself.
@@ -789,7 +826,7 @@ Transient environments need three safety rules: an expiry tag on every resource,
 Self-service does not mean moving a complex Terraform interface into YAML. The consumer still needs a contract they can understand and a safe way to change it. The design serves three kinds of consumer:
 
 | Consumer | What they write | Example |
-| --- | --- | --- |
+|---|---|---|
 | YAML user | A YAML file | A delivery team asks for a role for its release workflow |
 | Cell composer | HCL that combines molecules | A platform engineer adds a new molecule to a cell |
 | Module author | Atoms and molecules | Platform Engineering |
@@ -833,7 +870,7 @@ A person who can merge a YAML file can create a role with permissions. Three pro
 ### Ownership
 
 | Who | Owns |
-| --- | --- |
+|---|---|
 | Platform Engineering | Atoms, molecules, the cell and the pipeline |
 | The team named as `owner` in a YAML file | The content of that file |
 | The approvers of each account | The decision to apply a plan in that account |
@@ -845,11 +882,11 @@ The `owner` becomes an `Owner` tag on every role, so ownership is visible in AWS
 
 Auditors ask who changed what, where and when, and who approved it. The pipeline produces this evidence as a side effect of normal work.
 
-![Every change leaves a trail: pull request, approval, saved plan, apply log and CloudTrail](images/audit-evidence.png)
+![Every change leaves a trail: pull request, saved plan, approval, apply log and CloudTrail](images/audit-evidence.png)
 
 - The pull request shows the change and its author.
-- The apply job waits for an approver of that account.
 - The saved plan shows exactly what was applied, and its checksum proves that it did not change after the review.
+- The apply job waits for an approver of that account.
 - The run summary shows every target and input, and its result.
 - The role session name is `iam-<run_id>-plan` or `iam-<run_id>-apply`, so CloudTrail links each AWS change to one pipeline run.
 
@@ -864,7 +901,7 @@ Write down a small set of Terraform decisions before the code grows. I call them
 These are my own answers. Your context may lead to different ones, and that is the reason to write them down.
 
 | Decision | Question | My answer |
-| --- | --- | --- |
+|---|---|---|
 | 1. Layers | Do we split the design into layers, or keep one cell? | Split when parts change at different speeds, or have different owners or approvers. If not, keep one cell. |
 | 2. Pipeline | Do we use a standalone pipeline driven by YAML input? | Yes, as soon as there is more than one target, or the consumer does not write Terraform. |
 | 3. Cell location | Does a cell get its own repository? | Only when a second factory needs the same composition. |
@@ -873,7 +910,7 @@ These are my own answers. Your context may lead to different ones, and that is t
 | 6. State location | One central bucket, one per account, or a hybrid? | Hybrid: platform state is central, and microservice state lives in the member account. |
 | 7. Target isolation | How is one target kept apart from another? | One workspace per target selects the state. One IAM role per target limits what a run can touch. |
 | 8. Global resources | Where do IAM and DNS go in a multi-region account? | In the target `<account_id>-global`, once per account. |
-| 9. Versions | How do modules move from dev to prod? | Pin every atom and molecule to a release tag. Use a commit SHA only when there is no release. Raise the tag in dev, then UAT, then prod. |
+| 9. Versions | How do modules move from dev to prod? | Pin every atom and molecule to a release tag. Raise the pin once in the cell, then apply it to dev, staging and prod, in that order. |
 | 10. Fan-out engine | Does the CI tool fan out, or a script inside one job? | A CI matrix when each deployment needs its own sign-in, log and approval. A script when there are many targets and `init` is slow. |
 | 11. Plan integrity | How do we know that the applied plan is the reviewed plan? | Save the plan once, with a checksum. Check it, then apply that file. |
 | 12. Drift | How do we find and handle manual changes? | A scheduled refresh-only plan on every target. The owning team accepts the change or reverses it. |
@@ -889,9 +926,9 @@ Three of these need a longer note.
 
 ## What production taught me
 
-1. **Guard the rules with CI.** A rule that nobody checks will be broken. One line in my pipeline counts raw resources in the cell and fails the build if the count is not zero.
+1. **Guard the rules with CI.** A rule that nobody checks will be broken. One line in the pipeline of my serverless product counts raw resources in the cell and fails the build if the count is not zero.
 2. **A green check can mean zero tests.** `terraform test -filter` expects a file. Give it a folder, and it prints “Success! 0 passed” and exits without an error. Several of my own modules passed CI that way. Use `-test-directory` for a folder, and make CI check that the number of tests is not zero.
-3. **A pin protects you only if it points to the right code.** I have pinned modules to commits that never reached GitHub, and some of my first release tags held only an empty template. Everything looked correct until the first clean `terraform init`. Publish in order: atoms, then molecules, then the factory. Run a clean `init` in CI at every level.
+3. **A pin protects you only if it points to the right code.** I have pinned modules to commits that never reached GitHub, and some of my first release tags held only an empty template. Everything looked correct until the first clean `terraform init` and `terraform validate`. Publish in order: atoms, then molecules, then the factory. Run both commands from a clean folder in CI at every level.
 4. **Refactor with `moved` blocks.** I changed about a hundred single module calls into `for_each` groups. A `moved` block for each one told Terraform that nothing should be destroyed. Still read the plan: a `moved` block does not make the other changes in the same pull request safe.
 5. **One repository per module has a cost.** Terraform clones a Git source once per module instance, not once per repository. My large cell needs about 680 clones for one `init`, and two failed clones once stopped a production deployment. I now run `init` through a retry script and cache the module folder.
 6. **Hand-written environment folders drift.** That product has one folder per environment, and each folder repeats the same call to the cell. I needed an extra check to keep the copies equal. A factory with a YAML list of accounts removes this problem.
@@ -900,17 +937,47 @@ Three of these need a longer note.
 
 ## Simple rules also work for AI agents
 
-The rules in this article are short, strict and easy to check, so they fit AI coding agents well. I wrote them down as five agent skills. A skill is a short text file that an agent reads before it starts a task.
+The rules in this article are short, strict and easy to check, so they fit AI coding agents well. I have put them into four skills that anyone can download. They are in the [ai-skills folder](ai-skills) of `Terraform-Composition-Patterns` on GitHub. A skill is a short text file that an agent reads before it starts a task.
 
-| Skill | What the agent does with it |
-| --- | --- |
-| `platformstack-author-atom` | Writes a new atom: one resource, validated inputs, safe outputs, unit tests |
-| `platformstack-compose-molecule` | Wires atoms into a molecule for one purpose |
-| `platformstack-compose-cell` | Composes molecules into a cell that reads YAML |
-| `platformstack-build-factory-pipeline` | Builds the four jobs: discover, plan, review, apply |
-| `platformstack-add-factory-input` | Adds, changes or retires a YAML input |
+| Skill file | What the agent does with it |
+|---|---|
+| `terraform-atom/SKILL.md` | Writes a new atom: one resource, validated inputs, safe outputs, unit tests |
+| `terraform-molecule/SKILL.md` | Wires atoms into a molecule for one purpose |
+| `terraform-cell/SKILL.md` | Composes molecules into a cell that reads YAML |
+| `terraform-factory/SKILL.md` | Builds the four pipeline jobs (discover, plan, review, apply), and adds, changes or retires a YAML input |
 
-Each skill is about 25 lines. The skills can be short because the rules are short. The generated modules go through the same pull request checks as modules written by hand.
+Each skill is a folder with one `SKILL.md` file. For Claude Code, copy the folders into `.claude/skills/` in your project. For another agent, give it the file that fits the task. The skills can be short because the rules are short.
+
+### A short example
+
+A developer asks the agent:
+
+```text
+Our Lambda function in the dev account reads messages from the billing-events queue.
+Add a role for it to the IAM factory. The owner is the billing team.
+```
+
+This is a new request for a factory, so the agent reads `terraform-factory/SKILL.md`. It should write one input file:
+
+```yaml
+# factory-iam-aws/inputs/service-billing.yml
+owner: billing
+service_roles:
+  queue-reader:
+    service: lambda
+    grants:
+      - actions: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+        resources: ["arn:aws:sqs:eu-west-1:111111111111:billing-events"]
+```
+
+Then it adds `service-billing` to the inputs of the dev account, runs the checks and opens a pull request. It never runs `apply`. A person still has to answer four questions:
+
+- Is this the right queue, and does the function need all three actions?
+- Is anything missing? This role cannot write logs, for example, so the agent should ask about it and not add the permission on its own.
+- Is `billing` really the team that owns this role?
+- Does the saved plan show three new resources (the role, its policy and the attachment) and nothing else?
+
+Generated code goes through the same pull request checks as code written by hand.
 
 This is the 10-minute test again, with a new kind of team member. If a new engineer can follow the design, an agent can follow it too.
 
