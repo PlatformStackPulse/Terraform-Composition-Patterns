@@ -238,26 +238,26 @@ A molecule wires atoms together for one purpose, and makes the decisions that th
 
 ### A mix of atoms: the role molecule
 
-`tf-molecule-iam-service-role-aws` combines a role, a managed policy and the attachment between them. For EC2, it also adds an instance profile. The code is shortened here, and so are the commit SHAs in all the examples below.
+`tf-molecule-iam-service-role-aws` combines a role, a managed policy and the attachment between them. For EC2, it also adds an instance profile. The code is shortened here.
 
 ```hcl
 # tf-molecule-iam-service-role-aws/main.tf (shortened)
 module "role" {
-  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-role-aws.git?ref=c6bc700..."
+  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-role-aws.git?ref=v1.1.0"
 
   context            = module.this.context
   assume_role_policy = local.trust_policy          # built by the molecule
 }
 
 module "policy" {
-  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-policy-aws.git?ref=014a418..."
+  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-policy-aws.git?ref=v1.1.0"
 
   context = module.this.context
   policy  = local.permissions_policy               # built by the molecule
 }
 
 module "attachment" {
-  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-role-policy-attachment-aws.git?ref=c6719af..."
+  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-role-policy-attachment-aws.git?ref=v1.1.0"
 
   context    = module.this.context
   role_name  = module.role.role_name               # output of one atom
@@ -265,7 +265,7 @@ module "attachment" {
 }
 
 module "instance_profile" {
-  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-instance-profile-aws.git?ref=9194be0..."
+  source = "git::https://github.com/PlatformStackPulse/tf-atom-iam-instance-profile-aws.git?ref=v1.1.0"
   count  = local.with_instance_profile ? 1 : 0     # only for EC2
 
   context   = module.this.context
@@ -333,7 +333,7 @@ variable "roles" {
 
 # tf-molecule-iam-service-linked-roles-aws/main.tf
 module "roles" {
-  source   = "git::https://github.com/PlatformStackPulse/tf-atom-iam-service-linked-role-aws.git?ref=91b2e0e..."
+  source   = "git::https://github.com/PlatformStackPulse/tf-atom-iam-service-linked-role-aws.git?ref=v1.1.0"
   for_each = local.enabled ? var.roles : {}
 
   context      = module.this.context
@@ -354,11 +354,23 @@ The hidden group is the value of the molecule. If the consumer has to write a tr
 
 A default is not a guardrail if every caller can change it and nobody notices. So a molecule fixes the values that must not change, and exposes only the rest.
 
+### How a module version is pinned
+
+Every module source in this article has the same shape:
+
+```hcl
+source = "git::https://github.com/PlatformStackPulse/<repository>.git?ref=<release tag>"
+```
+
+The version is the `ref` at the end. Terraform also has a `version` argument, but it works only for modules from a Terraform registry. With a Git source, `terraform init` stops with an error if you add it.
+
+A release tag is easy to read, and a reviewer can see at once that a module moves from `v1.1.0` to `v1.2.0`. A tag has one weakness: a person with write access can move it. Protect the release tags with a GitHub ruleset, so nobody can change or delete one.
+
 ### The rules of a molecule
 
 1. **It calls atoms only.** This is the target, and some of my older molecules still contain raw resources. Record each exception, so the rule stays honest.
 2. **It passes the context to every atom.**
-3. **It pins every atom to a full commit SHA.** A tag can be moved. A commit SHA cannot.
+3. **It pins every atom to a release tag**, such as `v1.1.0`. If a module has no release yet, it uses the full commit SHA. It never points to a branch.
 4. **It validates its own inputs**, on top of what the atoms check.
 5. **It is secure by default.** My static-site molecule always blocks public access to the bucket. My CloudFront molecule always redirects to HTTPS.
 6. **It stays safe when disabled.** A disabled atom returns `null`, so the molecule must not build strings from those outputs without a guard.
@@ -371,7 +383,7 @@ A cell composes molecules for one need. In `factory-iam-aws`, it is the `terrafo
 ```hcl
 # factory-iam-aws/terraform/main.tf
 module "role" {
-  source   = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-service-role-aws.git?ref=3c95827..."
+  source   = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-service-role-aws.git?ref=v1.2.1"
   for_each = { for key, role in local.roles : key => role if try(role.enabled, true) }
 
   context               = local.context
@@ -381,7 +393,7 @@ module "role" {
 }
 
 module "group" {
-  source   = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-group-membership-aws.git?ref=c4a4967..."
+  source   = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-group-membership-aws.git?ref=v1.1.1"
   for_each = { for key, group in try(local.intent.groups, {}) : key => group if try(group.enabled, true) }
 
   context     = local.context
@@ -391,7 +403,7 @@ module "group" {
 }
 
 module "service_linked" {
-  source = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-service-linked-roles-aws.git?ref=4c99fd0..."
+  source = "git::https://github.com/PlatformStackPulse/tf-molecule-iam-service-linked-roles-aws.git?ref=v1.0.2"
   count  = length(local.linked_roles) > 0 ? 1 : 0
 
   context = local.context
@@ -861,7 +873,7 @@ These are my own answers. Your context may lead to different ones, and that is t
 | 6. State location | One central bucket, one per account, or a hybrid? | Hybrid: platform state is central, and microservice state lives in the member account. |
 | 7. Target isolation | How is one target kept apart from another? | One workspace per target selects the state. One IAM role per target limits what a run can touch. |
 | 8. Global resources | Where do IAM and DNS go in a multi-region account? | In the target `<account_id>-global`, once per account. |
-| 9. Versions | How do modules move from dev to prod? | Pin every atom and molecule to a commit SHA. Raise the pin in dev, then UAT, then prod. |
+| 9. Versions | How do modules move from dev to prod? | Pin every atom and molecule to a release tag. Use a commit SHA only when there is no release. Raise the tag in dev, then UAT, then prod. |
 | 10. Fan-out engine | Does the CI tool fan out, or a script inside one job? | A CI matrix when each deployment needs its own sign-in, log and approval. A script when there are many targets and `init` is slow. |
 | 11. Plan integrity | How do we know that the applied plan is the reviewed plan? | Save the plan once, with a checksum. Check it, then apply that file. |
 | 12. Drift | How do we find and handle manual changes? | A scheduled refresh-only plan on every target. The owning team accepts the change or reverses it. |
@@ -879,7 +891,7 @@ Three of these need a longer note.
 
 1. **Guard the rules with CI.** A rule that nobody checks will be broken. One line in my pipeline counts raw resources in the cell and fails the build if the count is not zero.
 2. **A green check can mean zero tests.** `terraform test -filter` expects a file. Give it a folder, and it prints “Success! 0 passed” and exits without an error. Several of my own modules passed CI that way. Use `-test-directory` for a folder, and make CI check that the number of tests is not zero.
-3. **A pin protects you only if the commit exists.** I have pinned modules to commits that never reached GitHub. Everything looked correct until the first clean `terraform init`. Publish in order: atoms, then molecules, then the factory. Run a clean `init` in CI at every level.
+3. **A pin protects you only if it points to the right code.** I have pinned modules to commits that never reached GitHub, and some of my first release tags held only an empty template. Everything looked correct until the first clean `terraform init`. Publish in order: atoms, then molecules, then the factory. Run a clean `init` in CI at every level.
 4. **Refactor with `moved` blocks.** I changed about a hundred single module calls into `for_each` groups. A `moved` block for each one told Terraform that nothing should be destroyed. Still read the plan: a `moved` block does not make the other changes in the same pull request safe.
 5. **One repository per module has a cost.** Terraform clones a Git source once per module instance, not once per repository. My large cell needs about 680 clones for one `init`, and two failed clones once stopped a production deployment. I now run `init` through a retry script and cache the module folder.
 6. **Hand-written environment folders drift.** That product has one folder per environment, and each folder repeats the same call to the cell. I needed an extra check to keep the copies equal. A factory with a YAML list of accounts removes this problem.
